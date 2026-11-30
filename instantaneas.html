@@ -209,6 +209,11 @@ details{border-top:1px solid var(--line)}
         <select id="palette"></select>
       </div>
 
+      <div class="field">
+        <label for="view">Vista por la ventana <small>qué se ve fuera</small></label>
+        <select id="view"></select>
+      </div>
+
       <div class="field prod">
         <label for="productText">Producto <small>lo indicas tú: colchón, canapé, base…</small></label>
         <label class="check" for="product"><input type="checkbox" id="product" checked><span>Usar el producto de la imagen de referencia. Conéctala en Magnific como <b>Product</b>; el modelo lo copia de ahí.</span></label>
@@ -340,6 +345,12 @@ const PALETTES = [
   ["Rayas", "Striped bedding in two soft colors, a graphic touch"],
   ["Color block", "Solid sheets and pillows in two or three bold colors that contrast with each other"],
   ["Frescos: azul y verde", "Cobalt blue, sky blue and kelly green accents on a white base"]
+];
+const WINDOW_VIEWS = [
+  ["Calle de ciudad española", "Through the windows, softly out of focus: the façades, balconies and trees of a quiet Spanish city street, under a clear Mediterranean sky"],
+  ["Solo cortinas de lino", "Sheer linen curtains drawn over the windows: only soft diffused daylight comes through, the outside is not visible"],
+  ["Árboles y jardín", "Through the windows, softly out of focus: the trees and garden of a Spanish residential neighbourhood"],
+  ["Mar Mediterráneo", "Through the windows, softly out of focus: a calm Mediterranean sea and sky"]
 ];
 const GRADES=[
   {id:"suave", name:"LOMONACO suave", hint:"Mate, sereno, apagado", grade:{
@@ -483,6 +494,7 @@ radio($("grades"),"grade",GRADES,"suave");
 lensRadios($("lenses"),"35");
 ROOMS.forEach((r,i)=>$("room").add(new Option(r[0],i)));
 PALETTES.forEach((p,i)=>$("palette").add(new Option(p[0],i)));
+WINDOW_VIEWS.forEach((v,i)=>$("view").add(new Option(v[0],i)));
 ACTIONS.forEach(a=>{
   const b=document.createElement("button"); b.type="button"; b.className="chip"; b.textContent=a[0];
   b.onclick=()=>{ $("action").value=a[1]; render(); save(); };
@@ -507,6 +519,7 @@ function build(){
   const room=ROOMS[$("room").value][1], pal=PALETTES[$("palette").value][1], extra=$("extra").value.trim();
   if(room) scene.space = room;
   if(pal) scene.bedding_colors = pal + ". Every textile on the bed follows these colors";
+  scene.window_view = (WINDOW_VIEWS[$("view").value]||WINDOW_VIEWS[0])[1];
   if(extra) scene.decor_direction = "Priority over the default set: " + extra;
   scene.camera_accident = accident.startsWith("None") ? accident : accident + ". Only a small imperfection: the camera position stays exactly as in CAMERA";
   const useRef=$("product").checked, pTxt=$("productText").value.trim();
@@ -541,7 +554,7 @@ let current="";
 function render(){ current=JSON.stringify(build(),null,2); $("json").innerHTML=highlight(current); }
 
 function save(){
-  try{localStorage.setItem("instantaneasLM",JSON.stringify({p:$("people").value,a:$("action").value,fp:$("focusPoint").value,ct:$("camText").value,t:val("time"),pr:$("product").checked,r:$("room").value,pl2:$("palette").value,ar:$("ar").value,x:$("extra").value,n:$("neg").value,pv:val("pv"),gr:val("grade"),ln:val("lens"),ptx:$("productText").value}))}catch(e){}
+  try{localStorage.setItem("instantaneasLM",JSON.stringify({p:$("people").value,a:$("action").value,fp:$("focusPoint").value,ct:$("camText").value,t:val("time"),pr:$("product").checked,r:$("room").value,pl2:$("palette").value,ar:$("ar").value,x:$("extra").value,n:$("neg").value,pv:val("pv"),gr:val("grade"),ln:val("lens"),ptx:$("productText").value,wv:$("view").value}))}catch(e){}
 }
 function load(){
   try{
@@ -554,7 +567,7 @@ function load(){
     if(d.pv&&$("pv-"+d.pv)) $("pv-"+d.pv).checked=true;
     if(d.gr&&$("grade-"+d.gr)) $("grade-"+d.gr).checked=true;
     if(d.ln&&$("lens-"+d.ln)) $("lens-"+d.ln).checked=true;
-    if(d.pr!=null) $("product").checked=d.pr; if(d.ptx) $("productText").value=d.ptx;
+    if(d.pr!=null) $("product").checked=d.pr; if(d.wv!=null&&WINDOW_VIEWS[d.wv]) $("view").value=d.wv; if(d.ptx) $("productText").value=d.ptx;
   }catch(e){}
 }
 
