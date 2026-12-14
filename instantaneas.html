@@ -3,10 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<style>:root{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
+<style>:root{color-scheme:light}body{margin:0}img{max-width:100%}[hidden]{display:none!important}.trad{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 12px;font-size:14px}
+.trad label{display:inline-flex;gap:8px;align-items:center;font-weight:600;cursor:pointer}
+.trad input{accent-color:var(--accent);width:18px;height:18px;margin:0}
+#trStatus{color:var(--muted);font-size:13px}#trStatus.warn{color:var(--accent)}
+</style>
 </head>
 <body>
 <title>Generador de imágenes LOMONACO</title>
+<meta name="claude:search" content="Generador de prompts JSON para fotos de estilo robado con colchones LOMONACO. Escribes en castellano quién sale, qué hace, la cámara, la luz y el producto, y la página monta un prompt en inglés para Magnific. Interfaz clara con la marca en burdeos y el JSON a la derecha.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@1,400;1,500&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -241,6 +246,7 @@ details{border-top:1px solid var(--line)}
 
     <section class="out" aria-label="Prompt generado">
       <div class="rule"><b>Regla fija:</b> nadie posa, nadie mira a cámara sonriendo. Cada foto es un momento real pillado al vuelo, con grano, textura y un aire cinematográfico.</div>
+      <div class="trad"><label><input type="checkbox" id="trOn" checked> Traducir mis textos al inglés</label><span id="trStatus" role="status"></span></div>
       <div class="bar">
         <span class="stock" id="stock">Luz de ventana · neutra</span>
         <div class="btns">
@@ -264,6 +270,85 @@ details{border-top:1px solid var(--line)}
 </div>
 
 <script>
+/* ---------- Traductor castellano → inglés (tus textos se escriben en castellano; el prompt sale en inglés) ---------- */
+const TR = (()=>{
+  const KEY="lmTraducciones", ON_KEY="lmTraducir";
+  let cache={}; try{ cache=JSON.parse(localStorage.getItem(KEY)||"{}")||{}; }catch(e){}
+  let on=true; try{ on = localStorage.getItem(ON_KEY)!=="0"; }catch(e){}
+  const pending=new Set(), failed=new Set(); let timer=null, running=false, waiters=[], chromeTr=null;
+  const api={ onDone:()=>{} };
+  const norm=s=>(s||"").replace(/\s+/g," ").trim();
+  const wait=(p,ms)=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),ms))]);
+  function store(){ try{ const k=Object.keys(cache); k.slice(0,Math.max(0,k.length-300)).forEach(x=>delete cache[x]); localStorage.setItem(KEY,JSON.stringify(cache)); }catch(e){} }
+  function status(){
+    const el=document.getElementById("trStatus"); if(!el) return;
+    el.className="";
+    if(!on){ el.textContent="Desactivado: tus textos van tal cual."; return; }
+    if(pending.size||running){ el.textContent="Traduciendo al inglés…"; return; }
+    if(failed.size){ el.className="warn"; el.textContent="No he podido traducir "+failed.size+(failed.size>1?" textos: siguen":" texto: sigue")+" en castellano. Revisa la conexión y vuelve a escribir."; return; }
+    el.textContent="Tus textos van en inglés en el prompt.";
+  }
+  function get(s){
+    s=norm(s); if(!on||!s) return s;
+    if(cache[s]!=null) return cache[s];
+    if(!failed.has(s)){ pending.add(s); clearTimeout(timer); timer=setTimeout(flush,700); }
+    return s;
+  }
+  async function viaClaude(list){
+    if(!(window.claude&&window.claude.use)) return null;
+    const sample=await wait(window.claude.use("sample"),3000); if(!sample) return null;
+    const prompt="Translate each Spanish text in this JSON array into natural English for an AI image-generation prompt. Keep brand and product names (such as LOMONACO) exactly as written, keep numbers and measurements, keep commas between list items. Reply with only a JSON array of the translations, in the same order.\n"+JSON.stringify(list);
+    let out=null;
+    try{ out = sample.json ? await sample.json(prompt,{modelTier:"quick"}) : null; }catch(e){ out=null; }
+    if(!Array.isArray(out)){ const r=await sample(prompt,{modelTier:"quick"}); const m=(r&&r.text||"").match(/\[[\s\S]*\]/); out=m?JSON.parse(m[0]):null; }
+    return Array.isArray(out)&&out.length===list.length ? out.map(x=>String(x)) : null;
+  }
+  async function viaGoogle(s){
+    const r=await fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=es&tl=en&dt=t&q="+encodeURIComponent(s));
+    if(!r.ok) throw new Error("google"); const d=await r.json(); return d[0].map(x=>x[0]).join("");
+  }
+  let chromeDead=false, chromeMaking=null;
+  async function viaChrome(s){
+    if(chromeDead||!("Translator" in self)) throw new Error("chrome");
+    if(!chromeTr){
+      chromeMaking = chromeMaking || (async()=>{ const a=await Translator.availability({sourceLanguage:"es",targetLanguage:"en"}); if(a==="unavailable") return null; return Translator.create({sourceLanguage:"es",targetLanguage:"en"}); })().catch(()=>null);
+      chromeTr = await wait(chromeMaking,8000);
+      if(!chromeTr){ chromeDead=true; throw new Error("chrome"); }
+    }
+    return chromeTr.translate(s);
+  }
+  async function viaMyMemory(s){
+    if(s.length>480) throw new Error("largo");
+    const r=await fetch("https://api.mymemory.translated.net/get?langpair=es|en&q="+encodeURIComponent(s));
+    const d=await r.json(); if(d.responseStatus!==200) throw new Error("mymemory"); return d.responseData.translatedText;
+  }
+  async function one(s){
+    for(const f of [viaGoogle,viaChrome,viaMyMemory]){ try{ const t=norm(await wait(f(s),8000)); if(t) return t; }catch(e){} }
+    return null;
+  }
+  async function flush(){
+    if(running){ clearTimeout(timer); timer=setTimeout(flush,400); return; }
+    const list=[...pending]; pending.clear(); if(!list.length){ release(); return; }
+    running=true; status();
+    let res=null; try{ res=await viaClaude(list); }catch(e){ res=null; }
+    const outs = await Promise.all(list.map((s,i)=> res&&res[i] ? norm(res[i]) : one(s)));
+    list.forEach((s,i)=>{ if(outs[i]) cache[s]=outs[i]; else failed.add(s); });
+    store(); running=false;
+    if(pending.size){ flush(); return; }
+    status(); try{ api.onDone(); }catch(e){} release();
+  }
+  function release(){ if(!pending.size&&!running){ const w=waiters; waiters=[]; w.forEach(r=>r()); } }
+  api.get=get;
+  api.list=v=>{ const t=get(v); return t.split(/[,;\n]/).map(x=>x.trim()).filter(Boolean); };
+  api.busy=()=>on&&(pending.size>0||running);
+  api.ready=(ms=10000)=>{ if(!api.busy()) return Promise.resolve(); clearTimeout(timer); const p=new Promise(r=>waiters.push(r)); flush(); return wait(p,ms); };
+  api.setOn=v=>{ on=!!v; failed.clear(); try{ localStorage.setItem(ON_KEY,on?"1":"0"); }catch(e){} status(); };
+  api.isOn=()=>on;
+  api.retry=()=>{ failed.clear(); };
+  api.status=status;
+  return api;
+})();
+
 const ART_DIRECTION = {
   concept: "Stolen moments. Candid editorial photography of real life in and around the bed: lazy mornings, reading, playing, napping, sharing. Intimate, human, a little funny, never staged",
   mandatory_rule: {
@@ -506,23 +591,23 @@ const find = (list,id) => list.find(o=>o.id===id) || list[0];
 
 function build(){
   const t=find(TIMES,val("time"));
-  const camTxt=$("camText").value.trim().replace(/[.\s]+$/,"");
+  const camTxt=TR.get($("camText").value).replace(/[.\s]+$/,"");
   const scene = {
-    people: $("people").value.trim(),
-    action: $("action").value.trim() + ". Caught in the moment, unaware of the camera",
+    people: TR.get($("people").value),
+    action: TR.get($("action").value) + ". Caught in the moment, unaware of the camera",
     action_note: "The scene is built around the camera defined in CAMERA"
   };
-  const fp=$("focusPoint").value.trim();
+  const fp=TR.get($("focusPoint").value);
   if(fp) scene.point_of_interest = fp;
   scene.time_of_day = t.time;
   scene.lighting = t.light;
-  const room=ROOMS[$("room").value][1], pal=PALETTES[$("palette").value][1], extra=$("extra").value.trim();
+  const room=ROOMS[$("room").value][1], pal=PALETTES[$("palette").value][1], extra=TR.get($("extra").value);
   if(room) scene.space = room;
   if(pal) scene.bedding_colors = pal + ". Every textile on the bed follows these colors";
   scene.window_view = (WINDOW_VIEWS[$("view").value]||WINDOW_VIEWS[0])[1];
   if(extra) scene.decor_direction = "Priority over the default set: " + extra;
   scene.camera_accident = accident.startsWith("None") ? accident : accident + ". Only a small imperfection: the camera position stays exactly as in CAMERA";
-  const useRef=$("product").checked, pTxt=$("productText").value.trim();
+  const useRef=$("product").checked, pTxt=TR.get($("productText").value);
   if(useRef || pTxt){
     const product = {};
     if(useRef) product.reference = "Use the product exactly as it appears in the connected product reference image. Every detail of the product comes only from that image; do not add, remove, move or invent anything that is not visible in it. Take only the product, never the background, framing, light or camera angle of the reference: it is seen from the viewpoint defined in CAMERA";
@@ -530,7 +615,7 @@ function build(){
     scene.product = product;
   }
   scene.aspect_ratio = $("ar").value;
-  const neg=$("neg").value.split(/[,\n]/).map(s=>s.trim()).filter(Boolean);
+  const neg=TR.list($("neg").value);
   scene.strictly_exclude = ["a camera position, angle, height or distance different from CAMERA","looking into the camera","posed smiles","studio lighting","catalog look","socks, shoes, slippers or clothes on the floor","clothes piled on chairs or radiators","messy or cluttered room","visible light switches and power sockets","aluminium window frames","cheap laminate furniture","flat grey lighting","stock photo look","extra or missing limbs","extra fingers or fused hands","deformed bodies","impossible poses","floating objects","mirrored or garbled text", ...neg];
   $("stock").textContent = t.stock + " · color neutro";
   $("arLabel").textContent = $("ar").value;
@@ -578,7 +663,8 @@ $("reroll").onclick=()=>{
   take++; $("takeNo").textContent=String(take).padStart(2,"0");
   render(); $("toast").textContent="Nueva variación: cambia el pequeño accidente de cámara. La escena y la dirección de arte se mantienen.";
 };
-$("copy").onclick=()=>{
+$("copy").onclick=async()=>{
+  if(TR.busy()){ $("toast").textContent="Terminando la traducción…"; await TR.ready(); render(); }
   HIST_FIELDS.forEach(([field])=>pushHist(field,document.getElementById(field).value)); drawHist();
   const ok=()=>{$("toast").textContent="Prompt copiado. Pégalo en Magnific.";};
   const fallback=()=>{const r=document.createRange();r.selectNodeContents($("json"));const s=getSelection();s.removeAllRanges();s.addRange(r);$("toast").textContent="Texto seleccionado. Pulsa Ctrl+C o Cmd+C para copiar.";};
@@ -588,7 +674,7 @@ $("copy").onclick=()=>{
 
 /* ---------- Corrección del producto en una imagen ya generada ---------- */
 function fixPromptText(){
-  const other=$("fixOther").value.trim();
+  const other=TR.get($("fixOther").value);
   return [
     "IMAGE EDIT ONLY. The photo with people is the image to edit. The product reference image is a reference only: do not copy its background, light or framing.",
     "Keep the photo exactly as it is: the same people, pose, expression, bedding, room, light, color, grain, framing and camera angle. Keep the product in the same position, size, perspective and orientation.",
@@ -600,13 +686,18 @@ function fixPromptText(){
 }
 function drawFix(){ $("fixOut").textContent=fixPromptText(); }
 $("fixOther").addEventListener("input",drawFix);
-$("copyFix").onclick=()=>{
+$("copyFix").onclick=async()=>{
+  if(TR.busy()){ await TR.ready(); drawFix(); }
   const t=fixPromptText();
   const ok=()=>{$("toast").textContent="Prompt de corrección copiado. Pégalo en el segundo generador, con la imagen buena y las referencias conectadas.";};
   const fb=()=>{ const r=document.createRange(); r.selectNodeContents($("fixOut")); const sel=getSelection(); sel.removeAllRanges(); sel.addRange(r); $("toast").textContent="Texto seleccionado. Pulsa Ctrl+C o Cmd+C para copiar."; };
   try{ navigator.clipboard.writeText(t).then(ok,fb); }catch(e){ fb(); }
 };
-load(); render(); drawHist(); drawFix();
+TR.onDone=()=>{ render(); if(typeof drawFix==="function") drawFix(); };
+document.getElementById("trOn").checked=TR.isOn();
+document.getElementById("trOn").addEventListener("change",e=>{ e.stopPropagation(); TR.setOn(e.target.checked); render(); if(typeof drawFix==="function") drawFix(); });
+document.addEventListener("input",e=>{ if(e.target&&e.target.tagName==="TEXTAREA") TR.retry(); },true);
+load(); render(); TR.status(); drawHist(); drawFix();
 </script>
 
 </body>
